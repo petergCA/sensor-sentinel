@@ -23,7 +23,7 @@ SERVICE_EXPLAIN = "explain"
 _SNOOZE_SCHEMA = vol.Schema(
     {
         vol.Required("entity_id"): cv.entity_id,
-        vol.Optional("minutes", default=60): vol.All(int, vol.Range(min=1, max=10080)),
+        vol.Optional("minutes", default=60): vol.All(int, vol.Range(min=1, max=20160)),
     }
 )
 _ENTITY_SCHEMA = vol.Schema({vol.Required("entity_id"): cv.entity_id})

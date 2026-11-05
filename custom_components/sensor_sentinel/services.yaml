@@ -15,7 +15,7 @@ snooze:
       selector:
         number:
           min: 1
-          max: 10080
+          max: 20160
           unit_of_measurement: min
 
 unsnooze:

@@ -78,7 +78,13 @@ const SNOOZE_PRESETS = [
   ["1h", 60],
   ["8h", 480],
   ["1d", 1440],
+  ["7d", 10080],
+  ["14d", 20160],
 ];
+
+// "Snoozed … for 20160 min" says nothing at a glance; use the preset's label.
+const snoozeLabel = (minutes) =>
+  (SNOOZE_PRESETS.find(([, m]) => m === minutes) || [`${minutes} min`])[0];
 
 // Everything user- or state-derived (friendly names, areas, raw states, the
 // filter text) goes through here before being interpolated into innerHTML.
@@ -262,7 +268,7 @@ class SensorSentinelCard extends HTMLElement {
   _snoozeMinutes(entityId, minutes) {
     this._modal = null;
     this._hass.callService("sensor_sentinel", "snooze", { entity_id: entityId, minutes });
-    this._toast(`Snoozed ${this._nameFor(entityId)} for ${minutes} min`);
+    this._toast(`Snoozed ${this._nameFor(entityId)} for ${snoozeLabel(minutes)}`);
     this._render();
   }
 
@@ -387,7 +393,7 @@ class SensorSentinelCard extends HTMLElement {
     for (const eid of ids) {
       this._hass.callService("sensor_sentinel", "snooze", { entity_id: eid, minutes });
     }
-    this._toast(`Snoozed ${ids.length} entities for ${minutes} min`);
+    this._toast(`Snoozed ${ids.length} entities for ${snoozeLabel(minutes)}`);
     this._render();
   }
 

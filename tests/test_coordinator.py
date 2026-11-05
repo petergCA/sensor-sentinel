@@ -150,3 +150,16 @@ async def test_warmup_ignores_boot_blips_longer_than_grace(hass):
     assert coordinator._recovered_today == 1
     await _settle(hass, 20)
     await coordinator.async_shutdown()
+
+
+def test_snooze_accepts_up_to_fourteen_days():
+    """The card offers 7d and 14d presets; the service must accept them."""
+    import pytest
+    import voluptuous as vol
+
+    from custom_components.sensor_sentinel.services import _SNOOZE_SCHEMA
+
+    for minutes in (10080, 20160):
+        assert _SNOOZE_SCHEMA({"entity_id": "sensor.x", "minutes": minutes})["minutes"] == minutes
+    with pytest.raises(vol.Invalid):
+        _SNOOZE_SCHEMA({"entity_id": "sensor.x", "minutes": 20161})
