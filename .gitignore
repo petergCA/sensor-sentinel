@@ -6,3 +6,6 @@ venv/
 *.log
 .idea/
 .vscode/
+
+# Claude Code per-user settings (may hold tokens); never commit
+.claude/settings.local.json
