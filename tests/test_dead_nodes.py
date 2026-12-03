@@ -23,9 +23,11 @@ from pytest_homeassistant_custom_component.common import (
 )
 
 from custom_components.sensor_sentinel.const import (
+    CONF_AUTO_RECOVERY,
     CONF_EXCLUDED_ENTITIES,
     CONF_GRACE_PERIOD,
     CONF_PROBE_HOURS,
+    CONF_RECOVERY_DELAY,
     CONF_STARTUP_GRACE,
     DOMAIN,
     EVENT_ENTITY_DOWN,
@@ -74,6 +76,7 @@ def _node(
         ).entity_id
 
     firmware = _make("update", ".firmware_update", f"{slug}_firmware")
+    _make("button", ".ping", f"{slug}_ping", entity_category=EntityCategory.CONFIG)
     status_eid = _make(
         "sensor", ".node_status", f"{slug}_node_status",
         entity_category=EntityCategory.DIAGNOSTIC,
@@ -96,6 +99,11 @@ def _node(
     hass.states.async_set(status_eid, status)
     hass.states.async_set(seen, last_seen or _ago(1))
     return device.id, status_eid, seen
+
+
+def _button(status_eid: str) -> str:
+    """The Ping button that belongs with a node_status sensor."""
+    return status_eid.replace("sensor.", "button.").replace("_node_status", "_ping")
 
 
 async def _start(hass, options: dict) -> SentinelCoordinator:
@@ -165,7 +173,7 @@ async def test_only_node_status_dead_counts(hass, zwave_entry):
 
 
 async def test_probe_pings_quiet_mains_nodes_once(hass, zwave_entry):
-    pings = async_mock_service(hass, "zwave_js", "ping")
+    pings = async_mock_service(hass, "button", "press")
     _, quiet, _ = _node(hass, zwave_entry, "extender", 40, last_seen=_ago(30))
     _node(hass, zwave_entry, "busy_plug", 41, last_seen=_ago(1))  # heard from lately
     _node(hass, zwave_entry, "door", 42, status="asleep", last_seen=_ago(30), battery=True)
@@ -177,7 +185,7 @@ async def test_probe_pings_quiet_mains_nodes_once(hass, zwave_entry):
     await hass.async_block_till_done()
     # Only the quiet mains node that still claims to be alive: battery nodes
     # are the silent check's job, and a dead one is already flagged.
-    assert [c.data["entity_id"] for c in pings] == [quiet]
+    assert [c.data["entity_id"] for c in pings] == [_button(quiet)]
 
     # Not again within the interval, however often housekeeping runs.
     coordinator._housekeeping()
@@ -187,7 +195,7 @@ async def test_probe_pings_quiet_mains_nodes_once(hass, zwave_entry):
 
 
 async def test_probe_off_by_default_and_respects_exclusions(hass, zwave_entry):
-    pings = async_mock_service(hass, "zwave_js", "ping")
+    pings = async_mock_service(hass, "button", "press")
     _, quiet, _ = _node(hass, zwave_entry, "extender", 40, last_seen=_ago(30))
     coordinator = await _start(hass, _BASE)
     coordinator._housekeeping()
@@ -205,7 +213,7 @@ async def test_probe_off_by_default_and_respects_exclusions(hass, zwave_entry):
 
 
 async def test_probe_is_rate_limited(hass, zwave_entry):
-    pings = async_mock_service(hass, "zwave_js", "ping")
+    pings = async_mock_service(hass, "button", "press")
     for n in range(PROBE_MAX_PER_TICK + 3):
         _node(hass, zwave_entry, f"repeater_{n}", 50 + n, last_seen=_ago(30))
     coordinator = await _start(hass, {**_BASE, CONF_PROBE_HOURS: 24})
@@ -234,4 +242,43 @@ async def test_unavailable_node_that_turns_out_dead_is_relabelled(hass, zwave_en
     await hass.async_block_till_done()
     assert coordinator._down[status].reason == REASON_DEAD
     assert coordinator._down[status].name == "Extender"
+    await _stop(hass, coordinator)
+
+
+async def test_probe_presses_ping_button_not_deprecated_action(hass, zwave_entry):
+    """zwave_js.ping is deprecated (HA 2026.12, removed 2027.6): ping by
+    pressing the node's Ping button, and skip a node whose button is gone."""
+    presses = async_mock_service(hass, "button", "press")
+    old = async_mock_service(hass, "zwave_js", "ping")
+    _, with_button, _ = _node(hass, zwave_entry, "extender", 40, last_seen=_ago(30))
+    _, no_button, _ = _node(hass, zwave_entry, "plug", 41, last_seen=_ago(30))
+    er.async_get(hass).async_update_entity(
+        _button(no_button), disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    coordinator = await _start(hass, {**_BASE, CONF_PROBE_HOURS: 24})
+
+    coordinator._housekeeping()
+    await hass.async_block_till_done()
+    assert [c.data["entity_id"] for c in presses] == [_button(with_button)]
+    assert old == []
+    await _stop(hass, coordinator)
+
+
+async def test_auto_recovery_presses_dead_nodes_ping_button(hass, zwave_entry):
+    presses = async_mock_service(hass, "button", "press")
+    old = async_mock_service(hass, "zwave_js", "ping")
+    _, status, _ = _node(hass, zwave_entry, "extender", 40, status="dead")
+    _, orphan, _ = _node(hass, zwave_entry, "plug", 41, status="dead")
+    er.async_get(hass).async_remove(_button(orphan))
+    await hass.async_block_till_done()
+    coordinator = await _start(
+        hass, {**_BASE, CONF_AUTO_RECOVERY: True, CONF_RECOVERY_DELAY: 0}
+    )
+    coordinator._housekeeping()
+    await hass.async_block_till_done()
+    assert [c.data["entity_id"] for c in presses] == [_button(status)]
+    assert old == []
+    # No button to press: declined without spending a recovery attempt.
+    assert orphan not in coordinator._recovery_attempts
     await _stop(hass, coordinator)

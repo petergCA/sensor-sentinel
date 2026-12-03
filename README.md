@@ -148,7 +148,7 @@ action buttons:
 | Button | Action |
 | --- | --- |
 | **?** | **Why?** — a dialog explaining the entity's status (down since, current state, matched exclusion rule, …). |
-| **📡** | **Ping** the Z-Wave node (`zwave_js.ping`) to wake it — shown on Z-Wave rows only. |
+| **📡** | **Ping** the Z-Wave node (presses its Ping button) to wake it — shown on Z-Wave rows only. |
 | **💤** | **Snooze** — mute the entity for a preset (15m / 1h / 8h / 1d). |
 | **⚠️** | **Exclude** — add a Sentinel rule so it's never reported. Stays active in HA; undo in **Configure**. |
 | **🚫** | **Disable** — disable the entity in Home Assistant entirely (removed until you re-enable it in Settings → Entities). |
@@ -190,7 +190,7 @@ inline help text.
 
 ### How auto-recovery decides to stop
 
-Z-Wave entities get a `zwave_js.ping`, which affects nothing else. Everything
+Z-Wave entities get a ping (the node's Ping button is pressed), which affects nothing else. Everything
 else falls back to reloading the owning config entry — a blunt instrument, since
 it restarts *every* entity that entry owns.
 

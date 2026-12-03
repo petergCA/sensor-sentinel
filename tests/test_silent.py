@@ -79,6 +79,7 @@ def _contact(
         ).entity_id
 
     # Non-diagnostic siblings, like the Ring's "battery is disconnected" sensor.
+    _make("button", ".ping", f"{slug}_ping", entity_category=EntityCategory.CONFIG)
     _make("binary_sensor", "-113-0-batt-disc", f"{slug}_battery_is_disconnected")
     _make("binary_sensor", "-113-0-aa", f"{slug}_aa")  # sorts before the contact
     contact = _make("binary_sensor", "-113-0-door", slug, original_device_class="door")
@@ -276,7 +277,7 @@ async def test_auto_recovery_leaves_silent_devices_alone(hass, zwave_entry, monk
         calls.append((args, kwargs))
 
     monkeypatch.setattr(hass.config_entries, "async_reload", _record)
-    pings = async_mock_service(hass, "zwave_js", "ping")
+    pings = async_mock_service(hass, "button", "press")
     _contact(hass, zwave_entry, "front_door", 21, _ago(72))
     coordinator = await _start(
         hass, {**_BASE, CONF_AUTO_RECOVERY: True, CONF_RECOVERY_DELAY: 30}

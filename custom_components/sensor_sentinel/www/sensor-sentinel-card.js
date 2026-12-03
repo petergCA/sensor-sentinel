@@ -367,9 +367,29 @@ class SensorSentinelCard extends HTMLElement {
     this._render();
   }
 
+  // The node's Ping button (zwave_js.ping is deprecated as of HA 2026.12).
+  _pingButton(entityId) {
+    const reg = this._hass.entities || {};
+    const deviceId = reg[entityId]?.device_id;
+    if (!deviceId) return null;
+    const hit = Object.values(reg).find(
+      (e) =>
+        e.device_id === deviceId &&
+        e.platform === "zwave_js" &&
+        e.entity_id.startsWith("button.") &&
+        e.entity_id.endsWith("_ping")
+    );
+    return hit ? hit.entity_id : null;
+  }
+
   async _ping(entityId) {
+    const button = this._pingButton(entityId);
+    if (!button) {
+      this._toast(`No Ping button for ${entityId}`);
+      return;
+    }
     try {
-      await this._hass.callService("zwave_js", "ping", {}, { entity_id: entityId });
+      await this._hass.callService("button", "press", {}, { entity_id: button });
       this._toast(`Pinged ${entityId}`);
     } catch (e) {
       this._toast(`Ping failed for ${entityId}: ${e}`);

@@ -193,6 +193,9 @@ class SentinelCoordinator(DataUpdateCoordinator[_Snapshot]):
         # Mains nodes the probe may ping: device_id -> (node_status, last_seen).
         self._mains_nodes: dict[str, tuple[str, str | None]] = {}
         self._probed_at: dict[str, float] = {}  # device_id -> monotonic
+        # device_id -> the node's Ping button. Pressing it is how a node gets
+        # pinged: the zwave_js.ping action is deprecated (HA 2026.12).
+        self._ping_buttons: dict[str, str] = {}
 
         # Persistence + insight/housekeeping state.
         self._store: Store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
@@ -433,6 +436,7 @@ class SentinelCoordinator(DataUpdateCoordinator[_Snapshot]):
         candidates: dict[str, list] = {}
         battery_devices: set[str] = set()
         node_status: dict[str, str] = {}
+        ping_buttons: dict[str, str] = {}
         for entry in er.async_get(self.hass).entities.values():
             if not entry.device_id or entry.platform not in SILENT_PLATFORMS:
                 continue
@@ -443,6 +447,8 @@ class SentinelCoordinator(DataUpdateCoordinator[_Snapshot]):
                 continue
             if self._is_node_status(entry):
                 node_status[entry.entity_id] = entry.device_id
+            elif self._is_ping_button(entry):
+                ping_buttons[entry.device_id] = entry.entity_id
             elif self._is_last_seen(entry):
                 by_device.setdefault(entry.device_id, entry.entity_id)
             elif entry.entity_category is None:
@@ -461,6 +467,7 @@ class SentinelCoordinator(DataUpdateCoordinator[_Snapshot]):
             return (order, len(entity_id), entity_id)
 
         self._node_status = node_status
+        self._ping_buttons = ping_buttons
         self._mains_nodes = {
             device_id: (status_eid, by_device.get(device_id))
             for status_eid, device_id in node_status.items()
@@ -487,6 +494,28 @@ class SentinelCoordinator(DataUpdateCoordinator[_Snapshot]):
             and entry.platform == "zwave_js"
             and str(entry.unique_id).endswith(".node_status")
         )
+
+    @staticmethod
+    def _is_ping_button(entry) -> bool:
+        """Z-Wave JS's per-node Ping button."""
+        return (
+            entry.domain == "button"
+            and entry.platform == "zwave_js"
+            and str(entry.unique_id).endswith(".ping")
+        )
+
+    def _press_ping(self, device_id: str | None) -> bool:
+        """Ping a Z-Wave node by pressing its Ping button. False if it has none
+        (disabled or missing), so the caller spends nothing on it."""
+        button = self._ping_buttons.get(device_id) if device_id else None
+        if button is None:
+            return False
+        self.hass.async_create_task(
+            self.hass.services.async_call(
+                "button", "press", {"entity_id": button}, blocking=False
+            )
+        )
+        return True
 
     @staticmethod
     def _parse_last_seen(state):
@@ -1136,14 +1165,12 @@ class SentinelCoordinator(DataUpdateCoordinator[_Snapshot]):
                     continue  # heard from recently, so it isn't dead
             if self.exclusions.is_excluded(status_eid, now_ts):
                 continue
+            if device_id not in self._ping_buttons:
+                continue  # no enabled Ping button, nothing to press
             self._probed_at[device_id] = now_mono
             sent += 1
             _LOGGER.debug("Probe: pinging quiet Z-Wave node %s", status_eid)
-            self.hass.async_create_task(
-                self.hass.services.async_call(
-                    "zwave_js", "ping", {"entity_id": status_eid}, blocking=False
-                )
-            )
+            self._press_ping(device_id)
 
     def _incident_age(self, inc: Incident, now_dt) -> float | None:
         """Seconds an incident has been down, or None if the timestamp is bad."""
@@ -1168,14 +1195,14 @@ class SentinelCoordinator(DataUpdateCoordinator[_Snapshot]):
 
         if platform == "zwave_js":
             # Pinging a node touches nothing else, so it gets the full budget.
+            reg_entry = er.async_get(self.hass).async_get(entity_id)
+            device_id = reg_entry.device_id if reg_entry else None
+            if device_id not in self._ping_buttons:
+                return  # no Ping button to press: decline without spending
             if not self._spend_recovery(entity_id, attempts, RECOVERY_MAX_ATTEMPTS):
                 return
             _LOGGER.info("Auto-recovery: pinging Z-Wave node for %s", entity_id)
-            self.hass.async_create_task(
-                self.hass.services.async_call(
-                    "zwave_js", "ping", {"entity_id": entity_id}, blocking=False
-                )
-            )
+            self._press_ping(device_id)
             return
 
         # Generic fallback: reload the owning config entry (never our own).
