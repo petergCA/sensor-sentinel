@@ -22,11 +22,13 @@ SERVICE_EXPLAIN = "explain"
 
 _SNOOZE_SCHEMA = vol.Schema(
     {
-        vol.Required("entity_id"): cv.entity_id,
+        vol.Required("entity_id"): cv.entity_ids,
         vol.Optional("minutes", default=60): vol.All(int, vol.Range(min=1, max=20160)),
     }
 )
 _ENTITY_SCHEMA = vol.Schema({vol.Required("entity_id"): cv.entity_id})
+# snooze / unsnooze / exclude take one entity or several (a whole device).
+_ENTITIES_SCHEMA = vol.Schema({vol.Required("entity_id"): cv.entity_ids})
 
 
 def _coordinator(hass: HomeAssistant):
@@ -43,21 +45,24 @@ async def async_register_services(hass: HomeAssistant) -> None:
         coordinator = _coordinator(hass)
         if coordinator:
             until = time.time() + call.data["minutes"] * 60
-            coordinator.async_snooze(call.data["entity_id"], until)
+            for entity_id in call.data["entity_id"]:
+                coordinator.async_snooze(entity_id, until)
 
     async def unsnooze(call: ServiceCall) -> None:
         coordinator = _coordinator(hass)
         if coordinator:
-            coordinator.async_unsnooze(call.data["entity_id"])
+            for entity_id in call.data["entity_id"]:
+                coordinator.async_unsnooze(entity_id)
 
     async def exclude(call: ServiceCall) -> None:
         coordinator = _coordinator(hass)
         if not coordinator:
             return
-        entity_id = call.data["entity_id"]
         current = list(coordinator.entry.options.get(CONF_EXCLUDED_ENTITIES, []))
-        if entity_id not in current:
-            current.append(entity_id)
+        new = [e for e in dict.fromkeys(call.data["entity_id"]) if e not in current]
+        if new:
+            # One options update for the lot: each update reseeds.
+            current.extend(new)
             hass.config_entries.async_update_entry(
                 coordinator.entry,
                 options={**coordinator.entry.options, CONF_EXCLUDED_ENTITIES: current},
@@ -70,8 +75,8 @@ async def async_register_services(hass: HomeAssistant) -> None:
         return coordinator.explain(call.data["entity_id"])
 
     hass.services.async_register(DOMAIN, SERVICE_SNOOZE, snooze, _SNOOZE_SCHEMA)
-    hass.services.async_register(DOMAIN, SERVICE_UNSNOOZE, unsnooze, _ENTITY_SCHEMA)
-    hass.services.async_register(DOMAIN, SERVICE_EXCLUDE, exclude, _ENTITY_SCHEMA)
+    hass.services.async_register(DOMAIN, SERVICE_UNSNOOZE, unsnooze, _ENTITIES_SCHEMA)
+    hass.services.async_register(DOMAIN, SERVICE_EXCLUDE, exclude, _ENTITIES_SCHEMA)
     hass.services.async_register(
         DOMAIN,
         SERVICE_EXPLAIN,

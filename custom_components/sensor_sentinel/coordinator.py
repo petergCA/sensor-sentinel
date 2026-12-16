@@ -150,6 +150,12 @@ class _Snapshot:
     # Tracked entities that left on purpose (disabled / removed) in the last
     # day, one row per integration and reason. Not recoveries, and not faults.
     dropped: list[dict] = field(default_factory=list)
+    # Things to fix, as opposed to entities: a device with four entities down
+    # is one issue, and so is a whole integration that has nothing working.
+    issues: int = 0
+    issue_breakdown: dict[str, int] = field(default_factory=dict)
+    # entity_id -> (issue key, issue name), for every incident (stale too).
+    issue_of: dict[str, tuple[str, str]] = field(default_factory=dict)
 
 
 class SentinelCoordinator(DataUpdateCoordinator[_Snapshot]):
@@ -294,7 +300,58 @@ class SentinelCoordinator(DataUpdateCoordinator[_Snapshot]):
         show every incident on demand, without the count sensor ever having to
         carry an uncapped attribute payload (PRD §4.7 / §6).
         """
-        return [inc.as_event_data() for inc in self._down.values()]
+        issue_of = self._issue_map()
+        rows = []
+        for inc in self._down.values():
+            row = inc.as_event_data()
+            row["issue"], row["issue_name"] = issue_of[inc.entity_id]
+            rows.append(row)
+        return rows
+
+    # -- Issues: things to fix, not entities ---------------------------------
+
+    def _issue_map(self) -> dict[str, tuple[str, str]]:
+        """entity_id -> (issue key, issue name) for every incident.
+
+        An issue is what you would actually go and fix. Every entity of an
+        integration that has nothing working is one issue (the integration);
+        otherwise every entity of one device is one issue (the device);
+        an entity with no device is its own. Silent incidents are already one
+        per device, and their integration is fine by definition.
+        """
+        registry = er.async_get(self.hass)
+        memo: dict[str, bool] = {}
+        return {
+            entity_id: self._issue_for(inc, registry, memo)
+            for entity_id, inc in self._down.items()
+        }
+
+    def _issue_for(self, inc: Incident, registry, memo: dict) -> tuple[str, str]:
+        if inc.reason != REASON_SILENT:
+            reg_entry = registry.async_get(inc.entity_id)
+            entry_id = reg_entry.config_entry_id if reg_entry else None
+            if entry_id and self._entry_all_down(entry_id, registry, memo):
+                config_entry = self.hass.config_entries.async_get_entry(entry_id)
+                name = config_entry.title if config_entry else None
+                return f"integration:{entry_id}", name or inc.integration or entry_id
+        if inc.device_id:
+            return f"device:{inc.device_id}", inc.device or inc.name
+        return f"entity:{inc.entity_id}", inc.name
+
+    def _entry_all_down(self, entry_id: str, registry, memo: dict) -> bool:
+        """True if no enabled entity of the config entry is currently fine."""
+        if entry_id in memo:
+            return memo[entry_id]
+        all_down = True
+        for entry in er.async_entries_for_config_entry(registry, entry_id):
+            if entry.disabled_by is not None:
+                continue
+            state = self.hass.states.get(entry.entity_id)
+            if state is not None and not self._is_bad(entry.entity_id, state.state):
+                all_down = False
+                break
+        memo[entry_id] = all_down
+        return all_down
 
     def explain(self, entity_id: str) -> dict:
         """Answer 'why is this flagged / excluded?' for any entity (PRD §4a)."""
@@ -1345,6 +1402,14 @@ class SentinelCoordinator(DataUpdateCoordinator[_Snapshot]):
             {k: v for k, v in row.items() if not k.startswith("_")}
             for row in self._dropped.values()
         ]
+        issue_of = self._issue_map()
+        active_issues = {
+            issue_of[eid][0] for eid, inc in self._down.items() if not inc.stale
+        }
+        breakdown = {"integrations": 0, "devices": 0, "entities": 0}
+        for key in active_issues:
+            kind = key.partition(":")[0]
+            breakdown[{"integration": "integrations", "device": "devices"}.get(kind, "entities")] += 1
         return _Snapshot(
             count=active,
             incidents=dict(self._down),
@@ -1354,6 +1419,9 @@ class SentinelCoordinator(DataUpdateCoordinator[_Snapshot]):
             longest_down=longest,
             stale_count=stale,
             dropped=dropped,
+            issues=len(active_issues),
+            issue_breakdown=breakdown,
+            issue_of=issue_of,
         )
 
     async def _async_update_data(self) -> _Snapshot:

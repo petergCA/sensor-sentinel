@@ -15,11 +15,15 @@ const DEFAULT_ENTITY = "sensor.sentinel_unavailable_count";
 // of them, and it isn't "reload the integration".
 const SILENT_KEY = "__silent__";
 const SILENT_LABEL = "Silent - Check Battery";
+// Group-action keys for one issue's entities (devices mode), next to the
+// ordinary group keys: "issue:device:<id>" etc.
+const ISSUE_PREFIX = "issue:";
 
 const CONFIG_DEFAULTS = {
   entity: DEFAULT_ENTITY,
   sort: "count",
   group_by: "integration",
+  show_by: "entity",
   collapse_by_default: false,
   zwave_ping: true,
   show_reload: true,
@@ -36,6 +40,18 @@ const EDITOR_SCHEMA = [
         options: [
           { value: "integration", label: "Integration" },
           { value: "area", label: "Area" },
+        ],
+      },
+    },
+  },
+  {
+    name: "show_by",
+    selector: {
+      select: {
+        mode: "dropdown",
+        options: [
+          { value: "entity", label: "Entities" },
+          { value: "device", label: "Devices (things to fix)" },
         ],
       },
     },
@@ -66,6 +82,7 @@ const EDITOR_SCHEMA = [
 const EDITOR_LABELS = {
   entity: "Count entity",
   group_by: "Group by",
+  show_by: "Show by",
   sort: "Sort groups",
   collapse_by_default: "Collapse groups by default",
   zwave_ping: "Show Z-Wave ping button",
@@ -402,17 +419,18 @@ class SensorSentinelCard extends HTMLElement {
       this._full && Array.isArray(this._incidents)
         ? this._incidents
         : st?.attributes?.entities || [];
+    const inGroup = key.startsWith(ISSUE_PREFIX)
+      ? (inc) => this._issueOf(inc) === key.slice(ISSUE_PREFIX.length)
+      : (inc) => this._groupKey(inc) === key;
     return all
-      .filter((inc) => this._groupKey(inc) === key && this._matchesFilter(inc))
+      .filter((inc) => inGroup(inc) && this._matchesFilter(inc))
       .map((inc) => inc.entity_id);
   }
 
   _bulkSnooze(key, minutes) {
     this._modal = null;
     const ids = this._idsForGroup(key);
-    for (const eid of ids) {
-      this._hass.callService("sensor_sentinel", "snooze", { entity_id: eid, minutes });
-    }
+    if (ids.length) this._hass.callService("sensor_sentinel", "snooze", { entity_id: ids, minutes });
     this._toast(`Snoozed ${ids.length} entities for ${snoozeLabel(minutes)}`);
     this._render();
   }
@@ -420,9 +438,8 @@ class SensorSentinelCard extends HTMLElement {
   _bulkExclude(key) {
     this._modal = null;
     const ids = this._idsForGroup(key);
-    for (const eid of ids) {
-      this._hass.callService("sensor_sentinel", "exclude", { entity_id: eid });
-    }
+    // One call, so the integration writes its options (and reseeds) once.
+    if (ids.length) this._hass.callService("sensor_sentinel", "exclude", { entity_id: ids });
     this._toast(`Excluded ${ids.length} entities — undo in Configure`);
     this._render();
   }
@@ -593,7 +610,25 @@ class SensorSentinelCard extends HTMLElement {
     return inc.integration || "unknown";
   }
 
+  // -- Devices mode: one row per issue (a device, a dead integration, or a
+  // lone entity), with its entities folded underneath. The issue key comes
+  // from the integration, so the rows always add up to the header count.
+  _byDevice() {
+    return this._config.show_by === "device";
+  }
+
+  _issueOf(inc) {
+    return inc.issue || `entity:${inc.entity_id}`;
+  }
+
+  _units(rows) {
+    return this._byDevice() ? new Set(rows.map((inc) => this._issueOf(inc))).size : rows.length;
+  }
+
   _groupLabel(key) {
+    if (key.startsWith(ISSUE_PREFIX)) {
+      return (this._issueNames || {})[key.slice(ISSUE_PREFIX.length)] || key.slice(ISSUE_PREFIX.length);
+    }
     if (key === SILENT_KEY) return SILENT_LABEL;
     if (this._config.group_by === "area") return key;
     return this._integrationName(key);
@@ -686,6 +721,9 @@ class SensorSentinelCard extends HTMLElement {
 
     const count = Number(st.state) || 0;
     const attrs = st.attributes || {};
+    const byDevice = this._byDevice();
+    // Devices mode leads with things to fix; the entity count stays alongside.
+    const shown = byDevice && typeof attrs.issues === "number" ? attrs.issues : count;
     const usingFull = this._full && Array.isArray(this._incidents);
     const all = usingFull ? this._incidents : attrs.entities || [];
     const incidents = all.filter((inc) => this._matchesFilter(inc));
@@ -708,7 +746,7 @@ class SensorSentinelCard extends HTMLElement {
     const orderedKeys = Object.keys(groups).sort((a, b) => {
       if (a === SILENT_KEY || b === SILENT_KEY) return a === SILENT_KEY ? -1 : 1;
       if (sortMode === "count") {
-        const diff = groups[b].length - groups[a].length;
+        const diff = this._units(groups[b]) - this._units(groups[a]);
         if (diff) return diff;
       }
       return this._groupLabel(a).localeCompare(this._groupLabel(b));
@@ -761,10 +799,10 @@ class SensorSentinelCard extends HTMLElement {
       : "";
     this.innerHTML = this._wrap(`
       <div class="ss-head">
-        <div class="ss-count ${count ? "bad" : "ok"}">${count}</div>
+        <div class="ss-count ${shown ? "bad" : "ok"}">${shown}</div>
         <div class="ss-headmeta">
           <div class="ss-title">Sensor Sentinel</div>
-          <div class="ss-sub">${count ? "entities down and/or unavailable" : staleCount > 0 ? `all active clear · ${staleCount} stale` : "all clear"}</div>
+          <div class="ss-sub">${count && byDevice ? `${shown === 1 ? "thing" : "things"} to fix · ${count} ${count === 1 ? "entity" : "entities"} down` : count ? "entities down and/or unavailable" : staleCount > 0 ? `all active clear · ${staleCount} stale` : "all clear"}</div>
         </div>
         ${toggleAllBtn}
       </div>
@@ -803,14 +841,20 @@ class SensorSentinelCard extends HTMLElement {
   _renderGroup(key, rows) {
     const collapsed = this._isCollapsed(key);
     const silent = key === SILENT_KEY;
-    const items = collapsed ? "" : rows.map((inc) => this._renderRow(inc)).join("");
+    const units = this._units(rows);
+    const items = collapsed
+      ? ""
+      : this._byDevice()
+        ? this._renderIssues(rows)
+        : rows.map((inc) => this._renderRow(inc)).join("");
+    const countText = units === rows.length ? `${units}` : `${units} · ${rows.length} entities`;
     return `
       <div class="ss-group${silent ? " ss-group-silent" : ""}">
         <div class="ss-group-head">
           <span class="ss-caret" data-toggle="${encodeURIComponent(key)}">${collapsed ? "▸" : "▾"}</span>
           <span class="ss-group-name" data-toggle="${encodeURIComponent(key)}">${
             silent ? '<ha-icon icon="mdi:battery-alert" class="ss-silent-icon"></ha-icon>' : ""
-          }${esc(this._groupLabel(key))} <span class="ss-group-count">(${rows.length})</span></span>
+          }${esc(this._groupLabel(key))} <span class="ss-group-count">(${countText})</span></span>
           <span class="ss-group-actions">
             <button data-gact="snooze" data-gkey="${encodeURIComponent(key)}" title="Snooze all in group">💤</button>
             <button data-gact="exclude" data-gkey="${encodeURIComponent(key)}" title="Exclude all in group">⚠️</button>
@@ -822,6 +866,72 @@ class SensorSentinelCard extends HTMLElement {
           </span>
         </div>
         ${items}
+      </div>`;
+  }
+
+  _renderIssues(rows) {
+    const order = [];
+    const by = {};
+    for (const inc of rows) {
+      const k = this._issueOf(inc);
+      if (!by[k]) {
+        by[k] = [];
+        order.push(k);
+      }
+      by[k].push(inc);
+    }
+    return order
+      .map((k) => (by[k].length === 1 ? this._renderRow(by[k][0]) : this._renderIssue(k, by[k])))
+      .join("");
+  }
+
+  _renderIssue(issue, rows) {
+    this._openIssues = this._openIssues || new Set();
+    this._issueNames = this._issueNames || {};
+    const open = this._openIssues.has(issue);
+    const kind = issue.split(":")[0];
+    const id = issue.slice(kind.length + 1);
+    const first = rows[0];
+    const name = first.issue_name || first.device || first.name || first.entity_id;
+    this._issueNames[issue] = name;
+    const oldest = rows.reduce((a, b) => ((b.since || "") < (a.since || "") ? b : a));
+    const states = [...new Set(rows.map((r) => r.state))].join(" / ");
+    const href =
+      kind === "device"
+        ? `/config/devices/device/${id}`
+        : kind === "integration" && first.integration
+          ? `/config/integrations/integration/${first.integration}`
+          : null;
+    const gkey = encodeURIComponent(ISSUE_PREFIX + issue);
+    const ikey = encodeURIComponent(issue);
+    const badges =
+      ` <span class="ss-badge ss-ents">${rows.length} entities</span>` +
+      (kind === "integration" ? ' <span class="ss-badge ss-whole">whole integration</span>' : "") +
+      (rows.some((r) => r.flapping) ? ' <span class="ss-badge ss-flap">flapping</span>' : "") +
+      (rows.every((r) => r.stale) ? ' <span class="ss-badge ss-stale">stale</span>' : "");
+    const canPing = kind === "device" && first.integration === "zwave_js" && this._config.zwave_ping;
+    const canReload = kind === "integration" && this._config.show_reload;
+    const actions = `
+      ${canPing ? `<button data-act="ping" data-eid="${esc(first.entity_id)}" title="Ping Z-Wave node">📡</button>` : ""}
+      ${canReload ? `<button data-gact="reload" data-gkey="${gkey}" title="Reload this integration"><ha-icon icon="mdi:reload" class="ss-reload"></ha-icon></button>` : ""}
+      <button data-gact="snooze" data-gkey="${gkey}" title="Snooze all ${rows.length}">💤</button>
+      <button data-gact="exclude" data-gkey="${gkey}" title="Exclude all ${rows.length} from Sentinel">⚠️</button>`;
+    const mainOpen = href
+      ? `<a class="ss-row-main" href="${href}" data-nav="${esc(href)}" title="Open ${esc(name)}">`
+      : `<div class="ss-row-main" data-itoggle="${ikey}">`;
+    const mainClose = href ? "</a>" : "</div>";
+    const children = open ? rows.map((inc) => this._renderRow(inc)).join("") : "";
+    return `
+      <div class="ss-issue">
+        <div class="ss-row ss-issue-row">
+          <span class="ss-caret ss-icaret" data-itoggle="${ikey}" title="${open ? "Hide" : "Show"} its entities">${open ? "▾" : "▸"}</span>
+          ${mainOpen}
+            <div class="ss-name">${esc(name)}${badges}</div>
+            <div class="ss-meta">${esc(first.area || "—")} · ${esc(states)} · ${this._duration(oldest.since)}</div>
+          ${mainClose}
+          <div class="ss-actions">${actions}</div>
+        </div>
+        ${children ? `<div class="ss-children">${children}</div>` : ""}
       </div>`;
   }
 
@@ -903,6 +1013,25 @@ class SensorSentinelCard extends HTMLElement {
       })
     );
 
+    this.querySelectorAll("[data-itoggle]").forEach((el) =>
+      el.addEventListener("click", (e) => {
+        e.preventDefault();
+        this._openIssues = this._openIssues || new Set();
+        const k = decodeURIComponent(el.getAttribute("data-itoggle"));
+        if (this._openIssues.has(k)) this._openIssues.delete(k);
+        else this._openIssues.add(k);
+        this._render();
+      })
+    );
+
+    this.querySelectorAll(".ss-row-main[data-nav]").forEach((el) =>
+      el.addEventListener("click", (e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+        e.preventDefault();
+        this._navigate(el.getAttribute("data-nav"));
+      })
+    );
+
     const toggleAll = this.querySelector("[data-toggleall]");
     if (toggleAll) toggleAll.addEventListener("click", () => this._toggleAll());
 
@@ -942,7 +1071,13 @@ class SensorSentinelCard extends HTMLElement {
         const act = btn.getAttribute("data-gact");
         const kind =
           act === "snooze" ? "gsnooze" : act === "exclude" ? "gexclude" : "reload";
-        this._openModal({ kind, key, label: this._groupLabel(key), count });
+        this._openModal({
+          kind,
+          key,
+          label: this._groupLabel(key),
+          count,
+          issue: key.startsWith(ISSUE_PREFIX),
+        });
       })
     );
   }
@@ -984,8 +1119,8 @@ class SensorSentinelCard extends HTMLElement {
         `<button class="ss-mbtn" data-mact="close">Cancel</button>` +
         `<button class="ss-mbtn ss-mdanger" data-mact="disable">Disable</button>`;
     } else if (m.kind === "gexclude") {
-      title = `Exclude all in ${esc(m.label)}?`;
-      bodyHtml = `<div class="ss-msub">Adds Sentinel exclusion rules for all <b>${m.count}</b> currently-listed ${m.count === 1 ? "entity" : "entities"} in this group. They stay fully active in Home Assistant — undo in the integration's <b>Configure</b> dialog.</div>`;
+      title = m.issue ? `Exclude ${esc(m.label)}?` : `Exclude all in ${esc(m.label)}?`;
+      bodyHtml = `<div class="ss-msub">Adds Sentinel exclusion rules for all <b>${m.count}</b> currently-listed ${m.count === 1 ? "entity" : "entities"} ${m.issue ? `of ${esc(m.label)} (entities added to it later aren't covered)` : "in this group"}. They stay fully active in Home Assistant — undo in the integration's <b>Configure</b> dialog.</div>`;
       actionsHtml =
         `<button class="ss-mbtn" data-mact="close">Cancel</button>` +
         `<button class="ss-mbtn ss-mprimary" data-mact="gexclude">Exclude ${m.count}</button>`;
@@ -996,9 +1131,9 @@ class SensorSentinelCard extends HTMLElement {
         `<button class="ss-mbtn" data-mact="close">Cancel</button>` +
         `<button class="ss-mbtn ss-mprimary" data-mact="reload">Reload</button>`;
     } else if (m.kind === "gsnooze") {
-      title = `Snooze all in ${esc(m.label)}`;
+      title = m.issue ? `Snooze ${esc(m.label)}` : `Snooze all in ${esc(m.label)}`;
       bodyHtml =
-        `<div class="ss-msub">Mute all <b>${m.count}</b> currently-listed ${m.count === 1 ? "entity" : "entities"} in this group for…</div>` +
+        `<div class="ss-msub">Mute all <b>${m.count}</b> currently-listed ${m.count === 1 ? "entity" : "entities"} ${m.issue ? `of ${esc(m.label)}` : "in this group"} for…</div>` +
         `<div class="ss-mgrid">` +
         SNOOZE_PRESETS.map(
           ([lbl, mins]) => `<button class="ss-mbtn ss-mgridbtn" data-mact="gsnooze" data-min="${mins}">${lbl}</button>`
@@ -1093,6 +1228,11 @@ class SensorSentinelCard extends HTMLElement {
           .ss-flap { color:var(--warning-color,#ffa600); }
           .ss-stale { color:var(--secondary-text-color); }
           .ss-batt { color:var(--error-color,#db4437); }
+          .ss-ents { color:var(--secondary-text-color); }
+          .ss-whole { color:var(--error-color,#db4437); }
+          .ss-issue-row { padding-left:4px; }
+          .ss-icaret { flex:0 0 14px; cursor:pointer; text-align:center; }
+          .ss-children .ss-row { padding-left:36px; }
           /* Flex, not vertical-align: centres the icon on the text line at any font size. */
           .ss-group-silent .ss-group-name { color:var(--warning-color,#ff9800);
             display:flex; align-items:center; gap:6px; }

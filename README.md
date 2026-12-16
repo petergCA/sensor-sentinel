@@ -132,7 +132,8 @@ above](#sensor-sentinel)):
 
 **Header**
 
-- **Count** — number of entities currently down.
+- **Count** — number of entities currently down, or, with **Show by:
+  Devices**, the number of things to fix (with the entity count beside it).
 - **Expand all / Collapse all** — toggle every group at once. Expanding or
   collapsing a group sticks across reloads for as long as that group still has
   incidents; once it clears, the group goes back to whatever **Collapse groups
@@ -149,9 +150,23 @@ action buttons:
 | --- | --- |
 | **?** | **Why?** — a dialog explaining the entity's status (down since, current state, matched exclusion rule, …). |
 | **📡** | **Ping** the Z-Wave node (presses its Ping button) to wake it — shown on Z-Wave rows only. |
-| **💤** | **Snooze** — mute the entity for a preset (15m / 1h / 8h / 1d). |
+| **💤** | **Snooze** — mute the entity for a preset (15m / 1h / 8h / 1d / 7d / 14d). |
 | **⚠️** | **Exclude** — add a Sentinel rule so it's never reported. Stays active in HA; undo in **Configure**. |
 | **🚫** | **Disable** — disable the entity in Home Assistant entirely (removed until you re-enable it in Settings → Entities). |
+
+**Show by: Devices.** Twenty-two entities down is often one dead integration,
+or four entities of one speaker. With **Show by** set to *Devices*, each group
+lists **issues** instead of entities, and the header counts issues:
+
+- a **device** with entities down is one row ("Garage Sonos · 4 entities");
+- an **integration with nothing working** (failed setup, dead hub) is one row,
+  marked *whole integration*, however many devices it has;
+- an entity with **no device** is its own row, as before.
+
+Click the caret (▸) to see an issue's entities. The row itself opens the device
+(or integration) page. Its 💤 and ⚠️ snooze or exclude all of its entities at
+once (exclusions cover the entities down now, not ones the device gains
+later), whole-integration rows get a reload button, and Z-Wave devices a ping.
 
 Group headers offer **snooze-all** and **exclude-all** for everything in the
 group, plus — for integration groups — a **reload** button that reloads that
@@ -159,7 +174,7 @@ integration (often the quickest fix when a whole integration has gone dark).
 Snooze, exclude, disable, and reload all open a confirmation dialog first.
 
 **Card options** (visual editor): count entity, group by *integration/area*,
-sort by *count/name*, collapse groups by default, show the Z-Wave ping button,
+show by *entities/devices*, sort by *count/name*, collapse groups by default, show the Z-Wave ping button,
 show the per-group reload button, and the trend sparkline window in hours
 (0 = off).
 
@@ -218,7 +233,8 @@ auto-recovery to discover.
 
 | Entity | Purpose |
 | --- | --- |
-| `sensor.sentinel_unavailable_count` | Live down-count. Attributes: `by_integration`, `by_area`, a capped 25-row sample, `recovered_today`, `longest_down`, `stale_count`, and `dropped` (integrations disabled/removed in the last day, with counts — shown as a note on the card so a disappearance doesn't read as a recovery). |
+| `sensor.sentinel_unavailable_count` | Live down-count. Attributes: `by_integration`, `by_area`, a capped 25-row sample, `recovered_today`, `longest_down`, `stale_count`, `issues` / `issue_breakdown` (see below), and `dropped` (integrations disabled/removed in the last day, with counts — shown as a note on the card so a disappearance doesn't read as a recovery). |
+| `sensor.sentinel_issues` | Things to fix: one per down **device**, one per **integration** with nothing working, one per down entity with **no device**. Attributes: `integrations`, `devices`, `entities` (issues of each kind; `entities` = down entities with no device) and `entities_down` (the entity count, for comparison). Stale incidents don't count, as with the entity count. |
 | `binary_sensor.sentinel_problem` | `device_class: problem` — on when anything is down. |
 | `sensor.sentinel_recovered_today` | Recoveries so far today (resets at local midnight). Counted per **device**, at most once per device per 5 minutes, so one flapping speaker or a device bringing back a dozen entities counts once; entities without a device count individually. |
 | `sensor.sentinel_longest_down` | Name of the entity down the longest; `entity_id` / `since` in attributes. |
@@ -241,9 +257,9 @@ driver marked dead. Existing automations keep working unchanged; filter on
 
 | Service | Description |
 | --- | --- |
-| `sensor_sentinel.snooze` | Mute an entity for N minutes (1 minute to 14 days; the card offers 15m, 1h, 8h, 1d, 7d and 14d). If it's still down when the snooze lapses, it resurfaces on its own (within the ~5-minute housekeeping tick). |
-| `sensor_sentinel.unsnooze` | Clear a snooze. |
-| `sensor_sentinel.exclude` | Add a permanent explicit-entity exclusion. |
+| `sensor_sentinel.snooze` | Mute one or more entities (e.g. all of a device's) for N minutes (1 minute to 14 days; the card offers 15m, 1h, 8h, 1d, 7d and 14d). If it's still down when the snooze lapses, it resurfaces on its own (within the ~5-minute housekeeping tick). |
+| `sensor_sentinel.unsnooze` | Clear a snooze (one or more entities). |
+| `sensor_sentinel.exclude` | Add permanent explicit-entity exclusions (one or more entities, in a single options update). |
 | `sensor_sentinel.explain` | Return why an entity is flagged / excluded (service response). |
 
 ## How it stays fast

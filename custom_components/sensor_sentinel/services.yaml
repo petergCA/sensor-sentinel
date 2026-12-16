@@ -4,10 +4,11 @@ snooze:
   fields:
     entity_id:
       name: Entity
-      description: The entity to snooze.
+      description: The entity, or entities (e.g. all of a device's), to snooze.
       required: true
       selector:
         entity:
+          multiple: true
     minutes:
       name: Minutes
       description: How long to mute the entity for.
@@ -24,10 +25,11 @@ unsnooze:
   fields:
     entity_id:
       name: Entity
-      description: The entity to un-snooze.
+      description: The entity, or entities (e.g. all of a device's), to un-snooze.
       required: true
       selector:
         entity:
+          multiple: true
 
 exclude:
   name: Exclude entity
@@ -35,10 +37,11 @@ exclude:
   fields:
     entity_id:
       name: Entity
-      description: The entity to exclude from watchdog reporting.
+      description: The entity, or entities, to exclude from watchdog reporting.
       required: true
       selector:
         entity:
+          multiple: true
 
 explain:
   name: Explain entity

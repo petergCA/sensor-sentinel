@@ -21,6 +21,7 @@ async def async_setup_entry(
     async_add_entities(
         [
             SentinelCountSensor(coordinator),
+            SentinelIssuesSensor(coordinator),
             SentinelRecoveredTodaySensor(coordinator),
             SentinelLongestDownSensor(coordinator),
         ]
@@ -60,6 +61,10 @@ class SentinelCountSensor(SentinelEntity, SensorEntity):
             {
                 "entity_id": inc.entity_id,
                 "name": inc.name,
+                "device_id": inc.device_id,
+                "device": inc.device,
+                "issue": data.issue_of.get(inc.entity_id, ("", ""))[0],
+                "issue_name": data.issue_of.get(inc.entity_id, ("", ""))[1],
                 "integration": inc.integration,
                 "area": inc.area,
                 "state": inc.state,
@@ -80,7 +85,35 @@ class SentinelCountSensor(SentinelEntity, SensorEntity):
             "longest_down": data.longest_down,
             "stale_count": data.stale_count,
             "dropped": data.dropped,
+            "issues": data.issues,
+            "issue_breakdown": data.issue_breakdown,
         }
+
+
+class SentinelIssuesSensor(SentinelEntity, SensorEntity):
+    """Things to fix: down devices, dead integrations and lone entities.
+
+    The entity count says 22 when one integration is down; this says 1.
+    """
+
+    _attr_name = "Issues"
+    _attr_icon = "mdi:wrench-clock"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = "issues"
+
+    def __init__(self, coordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.entry.entry_id}_issues"
+        self.entity_id = "sensor.sentinel_issues"
+
+    @property
+    def native_value(self) -> int:
+        return self.coordinator.data.issues
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        data = self.coordinator.data
+        return {**data.issue_breakdown, "entities_down": data.count}
 
 
 class SentinelRecoveredTodaySensor(SentinelEntity, SensorEntity):
