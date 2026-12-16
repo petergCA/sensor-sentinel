@@ -116,10 +116,17 @@ events carry full context for your own automations. See [Events](#events).
 
 ## Install
 
-1. **HACS → ⋮ → Custom repositories** → add this repo, category **Integration**.
-2. Install **Sensor Sentinel**, then **restart Home Assistant**.
-3. **Settings → Devices & Services → Add Integration → Sensor Sentinel**.
-4. Add the card to a dashboard: **Add Card → Custom: Sensor Sentinel Card**.
+<!-- ha-marketplace:exclude-start -->
+Until it's in the Marketplace catalog, add it as a custom repository first:
+[open it in your Marketplace](https://my.home-assistant.io/redirect/marketplace_repository/?owner=petergCA&repository=sensor-sentinel&category=integration),
+or **Settings → Marketplace → ⋮ → Custom repositories** → add this repo,
+category **Integration**. (Before Home Assistant 2026.11, the same steps work
+in HACS.)
+<!-- ha-marketplace:exclude-end -->
+
+1. Install **Sensor Sentinel** from the Marketplace, then **restart Home Assistant**.
+2. **Settings → Devices & Services → Add Integration → Sensor Sentinel**.
+3. Add the card to a dashboard: **Add Card → Custom: Sensor Sentinel Card**.
 
 ## Using the card
 
