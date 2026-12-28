@@ -1,1 +1,5 @@
 pytest-homeassistant-custom-component
+# habluetooth 10.0 (Dec 20, 2026) removed habluetooth.util.recover_adapter,
+# which the test plugin's mock_bluetooth_adapters fixture still patches.
+# Pin to the version Home Assistant's own bluetooth integration uses.
+habluetooth==7.1.2
