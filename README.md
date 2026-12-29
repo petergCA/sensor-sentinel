@@ -266,7 +266,7 @@ driver marked dead. Existing automations keep working unchanged; filter on
 | --- | --- |
 | `sensor_sentinel.snooze` | Mute one or more entities (e.g. all of a device's) for N minutes (1 minute to 14 days; the card offers 15m, 1h, 8h, 1d, 7d and 14d). If it's still down when the snooze lapses, it resurfaces on its own (within the ~5-minute housekeeping tick). |
 | `sensor_sentinel.unsnooze` | Clear a snooze (one or more entities). |
-| `sensor_sentinel.exclude` | Add permanent explicit-entity exclusions (one or more entities, in a single options update). |
+| `sensor_sentinel.exclude` | Add permanent explicit-entity exclusions (one or more entities, in a single options update). **Admin only**, like the integration's Configure dialog; the card shows an error to other users. |
 | `sensor_sentinel.explain` | Return why an entity is flagged / excluded (service response). |
 
 ## How it stays fast

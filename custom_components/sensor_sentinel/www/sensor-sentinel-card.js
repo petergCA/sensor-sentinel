@@ -8,6 +8,9 @@
  * the sensor_sentinel/list websocket command.
  */
 
+// Keep in step with manifest.json (a test checks); shown in the console banner.
+const CARD_VERSION = "0.11.2";
+
 const DEFAULT_ENTITY = "sensor.sentinel_unavailable_count";
 
 // Silent devices (dead batteries that never went unavailable) get one group of
@@ -289,10 +292,15 @@ class SensorSentinelCard extends HTMLElement {
     this._render();
   }
 
-  _doExclude(entityId) {
+  async _doExclude(entityId) {
     this._modal = null;
-    this._hass.callService("sensor_sentinel", "exclude", { entity_id: entityId });
-    this._toast(`Excluded ${this._nameFor(entityId)} — undo in the integration's Configure dialog`);
+    try {
+      // Admin-only on the integration side: wait for the answer.
+      await this._hass.callService("sensor_sentinel", "exclude", { entity_id: entityId });
+      this._toast(`Excluded ${this._nameFor(entityId)} — undo in the integration's Configure dialog`);
+    } catch (e) {
+      this._toast(`Could not exclude ${this._nameFor(entityId)} (admin required?): ${e?.message || e}`);
+    }
     this._render();
   }
 
@@ -435,12 +443,18 @@ class SensorSentinelCard extends HTMLElement {
     this._render();
   }
 
-  _bulkExclude(key) {
+  async _bulkExclude(key) {
     this._modal = null;
     const ids = this._idsForGroup(key);
-    // One call, so the integration writes its options (and reseeds) once.
-    if (ids.length) this._hass.callService("sensor_sentinel", "exclude", { entity_id: ids });
-    this._toast(`Excluded ${ids.length} entities — undo in Configure`);
+    if (ids.length) {
+      try {
+        // One call, so the integration writes its options (and reseeds) once.
+        await this._hass.callService("sensor_sentinel", "exclude", { entity_id: ids });
+        this._toast(`Excluded ${ids.length} entities — undo in Configure`);
+      } catch (e) {
+        this._toast(`Could not exclude ${ids.length} entities (admin required?): ${e?.message || e}`);
+      }
+    }
     this._render();
   }
 
@@ -1364,7 +1378,7 @@ if (!window.customCards.some((c) => c.type === "sensor-sentinel-card")) {
     preview: true,
     documentationURL: "https://github.com/petergCA/sensor-sentinel",
   });
-  console.info("%c SENSOR-SENTINEL-CARD %c v0.7.10 ", "background:#0288d1;color:#fff", "");
+  console.info(`%c SENSOR-SENTINEL-CARD %c v${CARD_VERSION} `, "background:#0288d1;color:#fff", "");
 
   // Self-heal stuck "Configuration error" cards. When Lovelace builds a view
   // in a race window (module still loading, a transient throw, polyfill

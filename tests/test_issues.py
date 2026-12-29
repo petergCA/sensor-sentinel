@@ -12,6 +12,10 @@ from datetime import timedelta
 
 from unittest.mock import patch
 
+import pytest
+from homeassistant.core import Context
+from homeassistant.exceptions import Unauthorized
+
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
@@ -237,3 +241,40 @@ async def test_stale_incidents_dont_count_but_keep_their_issue(hass):
     assert snap.issues == 1
     assert snap.issue_of[attic[0]][1] == "Attic"  # still grouped on the card
     await _stop(hass, coordinator)
+
+
+async def test_exclude_is_admin_only(hass, hass_read_only_user, hass_admin_user):
+    """Exclusions are permanent options; Configure is admin-only, so the
+    service must be too (catalog review, 12/28). Snooze stays open: it's
+    temporary and changes no configuration."""
+    coordinator, garage = await _with_services(hass, 2)
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call(
+            DOMAIN, "exclude", {"entity_id": garage[0]}, blocking=True,
+            context=Context(user_id=hass_read_only_user.id),
+        )
+    assert CONF_EXCLUDED_ENTITIES not in coordinator.entry.options
+
+    await hass.services.async_call(
+        DOMAIN, "exclude", {"entity_id": garage[0]}, blocking=True,
+        context=Context(user_id=hass_admin_user.id),
+    )
+    assert coordinator.entry.options[CONF_EXCLUDED_ENTITIES] == [garage[0]]
+
+    await hass.services.async_call(
+        DOMAIN, "snooze", {"entity_id": garage[1], "minutes": 15}, blocking=True,
+        context=Context(user_id=hass_read_only_user.id),
+    )
+    await _stop(hass, coordinator)
+
+
+def test_card_version_matches_manifest():
+    """The card's console banner said v0.7.10 for months; keep it honest."""
+    import json
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).parent.parent / "custom_components" / "sensor_sentinel"
+    manifest = json.loads((root / "manifest.json").read_text())
+    card = (root / "www" / "sensor-sentinel-card.js").read_text()
+    assert re.search(r'const CARD_VERSION = "([^"]+)"', card)[1] == manifest["version"]

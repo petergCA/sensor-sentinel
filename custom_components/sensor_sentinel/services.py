@@ -12,6 +12,7 @@ from homeassistant.core import (
     SupportsResponse,
 )
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.service import async_register_admin_service
 
 from .const import CONF_EXCLUDED_ENTITIES, DATA_MANAGER, DOMAIN
 
@@ -76,7 +77,11 @@ async def async_register_services(hass: HomeAssistant) -> None:
 
     hass.services.async_register(DOMAIN, SERVICE_SNOOZE, snooze, _SNOOZE_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_UNSNOOZE, unsnooze, _ENTITIES_SCHEMA)
-    hass.services.async_register(DOMAIN, SERVICE_EXCLUDE, exclude, _ENTITIES_SCHEMA)
+    # Exclusions are permanent config-entry options, which only an admin may
+    # change through Configure; the service must not be a way around that.
+    async_register_admin_service(
+        hass, DOMAIN, SERVICE_EXCLUDE, exclude, _ENTITIES_SCHEMA
+    )
     hass.services.async_register(
         DOMAIN,
         SERVICE_EXPLAIN,
