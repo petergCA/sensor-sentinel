@@ -117,11 +117,10 @@ events carry full context for your own automations. See [Events](#events).
 ## Install
 
 <!-- ha-marketplace:exclude-start -->
-Until it's in the Marketplace catalog, add it as a custom repository first:
+Sensor Sentinel is in the Home Assistant Marketplace catalog:
 [open it in your Marketplace](https://my.home-assistant.io/redirect/marketplace_repository/?owner=petergCA&repository=sensor-sentinel&category=integration),
-or **Settings → Marketplace → ⋮ → Custom repositories** → add this repo,
-category **Integration**. (Before Home Assistant 2026.11, the same steps work
-in HACS.)
+or search for **Sensor Sentinel** under **Settings → Marketplace**. (Before
+Home Assistant 2026.11, find it the same way in HACS.)
 <!-- ha-marketplace:exclude-end -->
 
 1. Install **Sensor Sentinel** from the Marketplace, then **restart Home Assistant**.
